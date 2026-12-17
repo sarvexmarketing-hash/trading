@@ -1,0 +1,43 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+.venv/
+venv/
+env/
+mlruns/
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Node / Next.js
+node_modules/
+.next/
+out/
+build/
+dist/
+.turbo/
+npm-debug.log*
+
+# Local data & secrets
+.env
+.env.local
+.env.*.local
+.pgdata/
+*.db
+*.sqlite
+*.sqlite3
+*.log
+*.tsbuildinfo
+**/artifacts/models/**/*.pt
+**/artifacts/models/**/*.joblib
+**/artifacts/models/**/*.json
+!**/artifacts/models/.gitkeep
+data/raw_archive/samples/
+data/raw_archive/ARCH-NSE_DATA_ANALY-*
+
+# OS
+.DS_Store
