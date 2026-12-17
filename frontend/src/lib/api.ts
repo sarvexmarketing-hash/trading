@@ -1,4 +1,20 @@
-const API_BASE = process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8001/api/v1";
+const API_PREFIX = "/api/v1";
+
+/** Resolve backend API URL using Vercel service binding on server and same-origin rewrite in browser. */
+export function resolveApiUrl(path: string): string {
+  const normalizedPath = path.startsWith("/") ? path : `/${path}`;
+  if (typeof window === "undefined" && process.env.BACKEND_URL) {
+    return new URL(`${API_PREFIX}${normalizedPath}`, process.env.BACKEND_URL).toString();
+  }
+  const publicBase = process.env.NEXT_PUBLIC_API_URL?.replace(/\/$/, "");
+  if (publicBase) {
+    return `${publicBase}${normalizedPath}`;
+  }
+  if (typeof window !== "undefined") {
+    return `${API_PREFIX}${normalizedPath}`;
+  }
+  return `http://127.0.0.1:8001${API_PREFIX}${normalizedPath}`;
+}
 
 export function getAuthToken(): string | null {
   if (typeof window === "undefined") return null;
@@ -24,15 +40,16 @@ export async function apiFetch<T>(path: string, options: RequestInit = {}): Prom
     headers["Authorization"] = `Bearer ${token}`;
   }
 
+  const targetUrl = resolveApiUrl(path);
   let res: Response;
   try {
-    res = await fetch(`${API_BASE}${path}`, {
+    res = await fetch(targetUrl, {
       ...options,
       headers,
       cache: "no-store",
     });
   } catch {
-    throw new Error(`Unable to reach AegisQuant backend at ${API_BASE}. Ensure uvicorn is running on port 8001.`);
+    throw new Error(`Unable to reach AegisQuant backend at ${targetUrl}.`);
   }
 
   if (!res.ok) {

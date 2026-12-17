@@ -1,8 +1,9 @@
 """Application configuration loaded from environment variables."""
 
+import os
 from functools import lru_cache
 from typing import List, Optional
-from pydantic import Field, SecretStr
+from pydantic import Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -26,7 +27,12 @@ class Settings(BaseSettings):
     )
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 60
     ALGORITHM: str = "HS256"
-    CORS_ORIGINS: List[str] = ["http://localhost:3000", "http://127.0.0.1:3000"]
+    CORS_ORIGINS: List[str] = [
+        "http://localhost:3000",
+        "http://127.0.0.1:3000",
+        "http://localhost:3001",
+        "http://127.0.0.1:3001",
+    ]
     RATE_LIMIT_PER_MINUTE: int = 120
 
     # Database
@@ -65,6 +71,16 @@ class Settings(BaseSettings):
     NSE_AUTHORIZED_DROP_DIR: Optional[str] = None
     BSE_AUTHORIZED_DROP_DIR: Optional[str] = None
     CMIE_ARCHIVE_DIR: Optional[str] = None
+
+    @model_validator(mode="after")
+    def _configure_vercel_writable_paths(self) -> "Settings":
+        """Use /tmp for writable ML artifacts and SQLite fallback when running in Vercel serverless."""
+        if os.environ.get("VERCEL"):
+            if self.MLFLOW_TRACKING_URI == "sqlite:///./mlruns.db":
+                self.MLFLOW_TRACKING_URI = "sqlite:////tmp/mlruns.db"
+            if self.MODEL_ARTIFACT_DIR == "./artifacts/models":
+                self.MODEL_ARTIFACT_DIR = "/tmp/artifacts/models"
+        return self
 
 
 @lru_cache
