@@ -7,7 +7,10 @@ import warnings
 import numpy as np
 import pandas as pd
 from sklearn.linear_model import Ridge
-from statsmodels.tsa.arima.model import ARIMA
+try:
+    from statsmodels.tsa.arima.model import ARIMA
+except ImportError:  # pragma: no cover - slim serverless fallback
+    ARIMA = None  # type: ignore
 
 
 @dataclass
@@ -57,7 +60,7 @@ class StatisticalBaselines:
 
     def predict_arima(self, recent_closes: pd.Series) -> ModelForecast:
         """Fit lightweight ARIMA(1,0,1) on recent log returns; falls back to Ridge AR."""
-        if len(recent_closes) >= 40:
+        if ARIMA is not None and len(recent_closes) >= 40:
             log_rets = np.diff(np.log(np.clip(recent_closes.tail(120).values, 1e-6, None)))
             if np.std(log_rets) > 1e-8:
                 try:
