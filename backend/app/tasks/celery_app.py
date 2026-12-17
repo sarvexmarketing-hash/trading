@@ -3,7 +3,7 @@
 try:
     from celery import Celery
     from celery.schedules import crontab
-except ImportError:  # pragma: no cover - slim serverless fallback without Celery broker
+except Exception:  # pragma: no cover - slim serverless fallback without Celery broker
     class _StubControl:
         def inspect(self, timeout: float = 0.4):
             return None

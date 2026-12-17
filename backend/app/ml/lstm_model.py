@@ -12,7 +12,7 @@ try:
     from torch.utils.data import DataLoader, TensorDataset
 
     TORCH_AVAILABLE = True
-except ImportError:  # pragma: no cover - slim serverless fallback
+except Exception:  # pragma: no cover - slim serverless fallback
     torch = None  # type: ignore
     nn = None  # type: ignore
     DataLoader = None  # type: ignore

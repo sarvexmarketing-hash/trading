@@ -8,12 +8,12 @@ from sklearn.ensemble import GradientBoostingClassifier, GradientBoostingRegress
 
 try:
     import xgboost as xgb
-except ImportError:  # pragma: no cover - slim serverless fallback
+except Exception:  # pragma: no cover - slim serverless fallback
     xgb = None  # type: ignore
 
 try:
     import lightgbm as lgb
-except ImportError:  # pragma: no cover - slim serverless fallback
+except Exception:  # pragma: no cover - slim serverless fallback
     lgb = None  # type: ignore
 
 from app.indicators.features import FEATURE_COLUMNS

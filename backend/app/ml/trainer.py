@@ -7,7 +7,7 @@ from typing import Dict, Tuple
 
 try:
     import mlflow
-except ImportError:  # pragma: no cover - optional on serverless
+except Exception:  # pragma: no cover - optional on serverless
     mlflow = None  # type: ignore
 import numpy as np
 import pandas as pd

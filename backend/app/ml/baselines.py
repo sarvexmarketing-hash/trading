@@ -9,7 +9,7 @@ import pandas as pd
 from sklearn.linear_model import Ridge
 try:
     from statsmodels.tsa.arima.model import ARIMA
-except ImportError:  # pragma: no cover - slim serverless fallback
+except Exception:  # pragma: no cover - slim serverless fallback
     ARIMA = None  # type: ignore
 
 
