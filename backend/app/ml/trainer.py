@@ -5,7 +5,10 @@ import json
 from pathlib import Path
 from typing import Dict, Tuple
 
-import mlflow
+try:
+    import mlflow
+except ImportError:  # pragma: no cover - optional on serverless
+    mlflow = None  # type: ignore
 import numpy as np
 import pandas as pd
 from sqlalchemy import select
@@ -163,24 +166,25 @@ def train_models_for_horizon(
     }
     Path(meta_path).write_text(json.dumps(metadata, indent=2))
 
-    # Track in MLflow
+    # Track in MLflow when installed
     mlflow_run_id = None
-    try:
-        mlflow.set_tracking_uri(settings.MLFLOW_TRACKING_URI)
-        mlflow.set_experiment(f"aegisquant_{horizon}")
-        with mlflow.start_run(run_name=f"{symbol.upper()}_{horizon}_{version_tag}") as run:
-            mlflow_run_id = run.info.run_id
-            mlflow.log_params({"symbol": symbol.upper(), "horizon": horizon, "train_rows": len(X_train)})
-            ens_oos = oos_reports["ensemble"]
-            mlflow.log_metrics({
-                "oos_dir_acc": ens_oos["directional_accuracy"],
-                "oos_brier": ens_oos["brier_score"],
-                "oos_roc_auc": ens_oos["roc_auc"],
-                "oos_ece": ens_oos["ece"],
-                "oos_raw_sharpe": ens_oos["raw_signal_sharpe"],
-            })
-    except Exception as exc:
-        logger.warning(f"MLflow logging skipped: {exc}")
+    if mlflow is not None:
+        try:
+            mlflow.set_tracking_uri(settings.MLFLOW_TRACKING_URI)
+            mlflow.set_experiment(f"aegisquant_{horizon}")
+            with mlflow.start_run(run_name=f"{symbol.upper()}_{horizon}_{version_tag}") as run:
+                mlflow_run_id = run.info.run_id
+                mlflow.log_params({"symbol": symbol.upper(), "horizon": horizon, "train_rows": len(X_train)})
+                ens_oos = oos_reports["ensemble"]
+                mlflow.log_metrics({
+                    "oos_dir_acc": ens_oos["directional_accuracy"],
+                    "oos_brier": ens_oos["brier_score"],
+                    "oos_roc_auc": ens_oos["roc_auc"],
+                    "oos_ece": ens_oos["ece"],
+                    "oos_raw_sharpe": ens_oos["raw_signal_sharpe"],
+                })
+        except Exception as exc:
+            logger.warning(f"MLflow logging skipped: {exc}")
 
     metadata["mlflow_run_id"] = mlflow_run_id
 

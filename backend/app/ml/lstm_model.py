@@ -1,40 +1,55 @@
 """Model B: PyTorch LSTM/GRU Sequential Time-Series Predictor."""
 
 from typing import List, Tuple
+import joblib
 import numpy as np
 import pandas as pd
-import torch
-import torch.nn as nn
-from torch.utils.data import DataLoader, TensorDataset
+from sklearn.linear_model import LogisticRegression, Ridge
+
+try:
+    import torch
+    import torch.nn as nn
+    from torch.utils.data import DataLoader, TensorDataset
+
+    TORCH_AVAILABLE = True
+except ImportError:  # pragma: no cover - slim serverless fallback
+    torch = None  # type: ignore
+    nn = None  # type: ignore
+    DataLoader = None  # type: ignore
+    TensorDataset = None  # type: ignore
+    TORCH_AVAILABLE = False
 
 from app.indicators.features import FEATURE_COLUMNS
 
 
-class _SequentialNet(nn.Module):
-    def __init__(self, input_dim: int, hidden_dim: int = 48, num_layers: int = 2, dropout: float = 0.2) -> None:
-        super().__init__()
-        self.norm = nn.LayerNorm(input_dim)
-        self.gru = nn.GRU(
-            input_size=input_dim,
-            hidden_size=hidden_dim,
-            num_layers=num_layers,
-            batch_first=True,
-            dropout=dropout if num_layers > 1 else 0.0,
-        )
-        self.head = nn.Sequential(
-            nn.Linear(hidden_dim, 32),
-            nn.GELU(),
-            nn.Dropout(dropout),
-        )
-        self.dir_out = nn.Linear(32, 1)
-        self.ret_out = nn.Linear(32, 1)
+if TORCH_AVAILABLE:
+    class _SequentialNet(nn.Module):
+        def __init__(self, input_dim: int, hidden_dim: int = 48, num_layers: int = 2, dropout: float = 0.2) -> None:
+            super().__init__()
+            self.norm = nn.LayerNorm(input_dim)
+            self.gru = nn.GRU(
+                input_size=input_dim,
+                hidden_size=hidden_dim,
+                num_layers=num_layers,
+                batch_first=True,
+                dropout=dropout if num_layers > 1 else 0.0,
+            )
+            self.head = nn.Sequential(
+                nn.Linear(hidden_dim, 32),
+                nn.GELU(),
+                nn.Dropout(dropout),
+            )
+            self.dir_out = nn.Linear(32, 1)
+            self.ret_out = nn.Linear(32, 1)
 
-    def forward(self, x: torch.Tensor) -> Tuple[torch.Tensor, torch.Tensor]:
-        x = self.norm(x)
-        out, _ = self.gru(x)
-        last = out[:, -1, :]
-        h = self.head(last)
-        return self.dir_out(h).squeeze(-1), self.ret_out(h).squeeze(-1)
+        def forward(self, x: "torch.Tensor") -> Tuple["torch.Tensor", "torch.Tensor"]:
+            x = self.norm(x)
+            out, _ = self.gru(x)
+            last = out[:, -1, :]
+            h = self.head(last)
+            return self.dir_out(h).squeeze(-1), self.ret_out(h).squeeze(-1)
+else:  # pragma: no cover
+    _SequentialNet = None  # type: ignore
 
 
 class LSTMSequencePredictor:
@@ -82,14 +97,22 @@ class LSTMSequencePredictor:
         )
 
     def fit(self, X_train: pd.DataFrame, y_dir_train: pd.Series, y_ret_train: pd.Series) -> None:
-        torch.manual_seed(self.seed)
         np.random.seed(self.seed)
-
         raw = X_train[self.feature_cols].values.astype(np.float32)
         self.mean_ = raw.mean(axis=0)
         self.std_ = np.where(raw.std(axis=0) < 1e-6, 1.0, raw.std(axis=0))
         normed = np.clip((raw - self.mean_) / self.std_, -5.0, 5.0)
 
+        if not TORCH_AVAILABLE:  # pragma: no cover - slim serverless fallback
+            clf = LogisticRegression(max_iter=300, C=0.5, random_state=self.seed)
+            reg = Ridge(alpha=5.0)
+            clf.fit(normed, y_dir_train.values.astype(int))
+            reg.fit(normed, y_ret_train.values.astype(float))
+            self.net = {"clf": clf, "reg": reg}  # type: ignore[assignment]
+            self.is_fitted = True
+            return
+
+        torch.manual_seed(self.seed)
         seqs, dirs, rets = self._make_sequences(normed, y_dir_train.values, y_ret_train.values)
         ds = TensorDataset(torch.from_numpy(seqs), torch.from_numpy(dirs), torch.from_numpy(rets))
         loader = DataLoader(ds, batch_size=self.batch_size, shuffle=False)
@@ -116,6 +139,12 @@ class LSTMSequencePredictor:
 
         raw = X[self.feature_cols].values.astype(np.float32)
         normed = np.clip((raw - self.mean_) / self.std_, -5.0, 5.0)
+
+        if not TORCH_AVAILABLE or isinstance(self.net, dict):  # pragma: no cover
+            probs = self.net["clf"].predict_proba(normed)[:, 1]  # type: ignore[index]
+            rets_np = self.net["reg"].predict(normed)  # type: ignore[index]
+            return np.clip(probs, 0.01, 0.99), np.clip(rets_np, -0.25, 0.25)
+
         if len(normed) < self.seq_len:
             pad = np.repeat(normed[:1], self.seq_len - len(normed), axis=0)
             normed = np.vstack([pad, normed])
@@ -135,6 +164,18 @@ class LSTMSequencePredictor:
         return np.clip(probs, 0.01, 0.99), np.clip(rets_np, -0.25, 0.25)
 
     def save(self, path: str) -> None:
+        if not TORCH_AVAILABLE or isinstance(self.net, dict):  # pragma: no cover
+            joblib.dump(
+                {
+                    "fallback": self.net,
+                    "mean": self.mean_,
+                    "std": self.std_,
+                    "feature_cols": self.feature_cols,
+                    "seq_len": self.seq_len,
+                },
+                path,
+            )
+            return
         torch.save(
             {
                 "state_dict": self.net.state_dict() if self.net else None,
@@ -148,6 +189,14 @@ class LSTMSequencePredictor:
 
     @classmethod
     def load(cls, path: str) -> "LSTMSequencePredictor":
+        if not TORCH_AVAILABLE:  # pragma: no cover
+            ckpt = joblib.load(path)
+            obj = cls(feature_cols=ckpt["feature_cols"], seq_len=ckpt["seq_len"])
+            obj.mean_ = ckpt["mean"]
+            obj.std_ = ckpt["std"]
+            obj.net = ckpt["fallback"]
+            obj.is_fitted = True
+            return obj
         ckpt = torch.load(path, map_location="cpu", weights_only=False)
         obj = cls(feature_cols=ckpt["feature_cols"], seq_len=ckpt["seq_len"])
         obj.mean_ = ckpt["mean"]

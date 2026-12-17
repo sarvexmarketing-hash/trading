@@ -4,8 +4,17 @@ from typing import Dict, List, Tuple
 import joblib
 import numpy as np
 import pandas as pd
-import xgboost as xgb
-import lightgbm as lgb
+from sklearn.ensemble import GradientBoostingClassifier, GradientBoostingRegressor
+
+try:
+    import xgboost as xgb
+except ImportError:  # pragma: no cover - slim serverless fallback
+    xgb = None  # type: ignore
+
+try:
+    import lightgbm as lgb
+except ImportError:  # pragma: no cover - slim serverless fallback
+    lgb = None  # type: ignore
 
 from app.indicators.features import FEATURE_COLUMNS
 
@@ -17,40 +26,66 @@ class GradientBoostingPredictor:
         self.feature_cols = feature_cols or FEATURE_COLUMNS
         self.random_state = random_state
 
-        self.xgb_clf = xgb.XGBClassifier(
-            n_estimators=180,
-            max_depth=4,
-            learning_rate=0.04,
-            subsample=0.8,
-            colsample_bytree=0.8,
-            reg_lambda=2.0,
-            min_child_weight=5,
-            eval_metric="logloss",
-            random_state=random_state,
-            n_jobs=1,
-        )
-        self.xgb_reg = xgb.XGBRegressor(
-            n_estimators=160,
-            max_depth=4,
-            learning_rate=0.04,
-            subsample=0.8,
-            colsample_bytree=0.8,
-            reg_lambda=2.0,
-            random_state=random_state,
-            n_jobs=1,
-        )
-        self.lgb_clf = lgb.LGBMClassifier(
-            n_estimators=160,
-            max_depth=4,
-            learning_rate=0.04,
-            subsample=0.8,
-            colsample_bytree=0.8,
-            reg_lambda=2.0,
-            min_child_samples=15,
-            random_state=random_state,
-            verbose=-1,
-            n_jobs=1,
-        )
+        if xgb is not None:
+            self.xgb_clf = xgb.XGBClassifier(
+                n_estimators=180,
+                max_depth=4,
+                learning_rate=0.04,
+                subsample=0.8,
+                colsample_bytree=0.8,
+                reg_lambda=2.0,
+                min_child_weight=5,
+                eval_metric="logloss",
+                random_state=random_state,
+                n_jobs=1,
+            )
+            self.xgb_reg = xgb.XGBRegressor(
+                n_estimators=160,
+                max_depth=4,
+                learning_rate=0.04,
+                subsample=0.8,
+                colsample_bytree=0.8,
+                reg_lambda=2.0,
+                random_state=random_state,
+                n_jobs=1,
+            )
+        else:  # pragma: no cover
+            self.xgb_clf = GradientBoostingClassifier(
+                n_estimators=120,
+                max_depth=3,
+                learning_rate=0.04,
+                subsample=0.8,
+                random_state=random_state,
+            )
+            self.xgb_reg = GradientBoostingRegressor(
+                n_estimators=120,
+                max_depth=3,
+                learning_rate=0.04,
+                subsample=0.8,
+                random_state=random_state,
+            )
+
+        if lgb is not None:
+            self.lgb_clf = lgb.LGBMClassifier(
+                n_estimators=160,
+                max_depth=4,
+                learning_rate=0.04,
+                subsample=0.8,
+                colsample_bytree=0.8,
+                reg_lambda=2.0,
+                min_child_samples=15,
+                random_state=random_state,
+                verbose=-1,
+                n_jobs=1,
+            )
+        else:  # pragma: no cover
+            self.lgb_clf = GradientBoostingClassifier(
+                n_estimators=120,
+                max_depth=3,
+                learning_rate=0.04,
+                subsample=0.8,
+                random_state=random_state,
+            )
         self.is_fitted = False
 
     def fit(

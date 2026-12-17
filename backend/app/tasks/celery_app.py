@@ -1,7 +1,27 @@
 """Celery application configuration & periodic beat schedule."""
 
-from celery import Celery
-from celery.schedules import crontab
+try:
+    from celery import Celery
+    from celery.schedules import crontab
+except ImportError:  # pragma: no cover - slim serverless fallback without Celery broker
+    class _StubControl:
+        def inspect(self, timeout: float = 0.4):
+            return None
+
+    class _StubCelery:
+        def __init__(self, *args, **kwargs):
+            self.conf = {}
+            self.control = _StubControl()
+
+        def task(self, *args, **kwargs):
+            def decorator(fn):
+                return fn
+            return decorator
+
+    Celery = _StubCelery  # type: ignore
+
+    def crontab(*args, **kwargs):
+        return {}
 
 from app.core.config import get_settings
 

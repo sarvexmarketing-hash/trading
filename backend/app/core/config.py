@@ -74,8 +74,10 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def _configure_vercel_writable_paths(self) -> "Settings":
-        """Use /tmp for writable ML artifacts and SQLite fallback when running in Vercel serverless."""
+        """Use writable /tmp paths and SQLite fallback on Vercel when no hosted DB URL is bound."""
         if os.environ.get("VERCEL"):
+            if self.DATABASE_URL.startswith("postgresql+psycopg://trade_user:trade_pass@localhost"):
+                self.DATABASE_URL = "sqlite:////tmp/aegisquant_vercel.db"
             if self.MLFLOW_TRACKING_URI == "sqlite:///./mlruns.db":
                 self.MLFLOW_TRACKING_URI = "sqlite:////tmp/mlruns.db"
             if self.MODEL_ARTIFACT_DIR == "./artifacts/models":

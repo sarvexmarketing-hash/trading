@@ -17,7 +17,11 @@ from sqlalchemy.orm import Session
 from app.db.models import RawDataArchiveRecord
 
 
-DEFAULT_RAW_ARCHIVE_DIR = Path(__file__).resolve().parents[4] / "data" / "raw_archive"
+DEFAULT_RAW_ARCHIVE_DIR = (
+    Path("/tmp/aegisquant_data/raw_archive")
+    if os.environ.get("VERCEL")
+    else Path(__file__).resolve().parents[4] / "data" / "raw_archive"
+)
 
 
 def compute_bytes_sha256(raw_bytes: bytes) -> str:

@@ -9,11 +9,7 @@ from app.api.v1.router import api_router
 from app.core.config import get_settings
 from app.core.logging import configure_logging, get_logger
 from app.core.rate_limit import RateLimitMiddleware
-from app.db.base import Base
-from app.db.session import SessionLocal, engine
-from app.db.timescale import setup_timescaledb
-from app.market_data.ingestion import seed_exchanges_and_instruments
-from app.news.service import seed_and_score_demo_news
+from app.db.session import ensure_runtime_db_bootstrapped
 
 settings = get_settings()
 configure_logging(settings.DEBUG)
@@ -22,18 +18,8 @@ logger = get_logger(__name__)
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    try:
-        Base.metadata.create_all(bind=engine)
-        db = SessionLocal()
-        try:
-            setup_timescaledb(db)
-            seed_exchanges_and_instruments(db)
-            seed_and_score_demo_news(db)
-        finally:
-            db.close()
-        logger.info("AegisQuant AI backend initialized successfully.")
-    except Exception as exc:
-        logger.warning(f"Startup DB initialization note: {exc}")
+    ensure_runtime_db_bootstrapped()
+    logger.info("AegisQuant AI backend initialized successfully.")
     yield
 
 

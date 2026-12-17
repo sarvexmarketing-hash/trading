@@ -122,6 +122,25 @@ def ensure_snapshot(db: Session, stock: Stock, exchange_code: str) -> MarketSnap
         .limit(1)
     ).scalar_one_or_none()
 
+    if snap is None and provider.is_synthetic:
+        snap_dto = provider.fetch_snapshot(stock.symbol, exchange_code)
+        snap = MarketSnapshot(
+            stock_id=stock.id,
+            timestamp=snap_dto.timestamp,
+            last_price=snap_dto.last_price,
+            prev_close=snap_dto.prev_close,
+            change=snap_dto.change,
+            change_pct=snap_dto.change_pct,
+            volume=snap_dto.volume,
+            vwap=snap_dto.vwap,
+            market_status=snap_dto.market_status.value,
+            data_freshness=snap_dto.data_freshness.value,
+            data_source=snap_dto.data_source,
+        )
+        db.add(snap)
+        db.commit()
+        return snap
+
     if snap is None or (not provider.is_synthetic and snap.data_source == "demo_nse_fixture"):
         ingest_stock_history(db, stock, exchange_code, timeframe="1d", lookback_days=750)
         snap = db.execute(

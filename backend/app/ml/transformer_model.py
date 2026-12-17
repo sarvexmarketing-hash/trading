@@ -1,54 +1,69 @@
 """Model C: PyTorch Temporal Transformer with Market Regime & Multi-Horizon Projection."""
 
 from typing import List, Tuple
+import joblib
 import numpy as np
 import pandas as pd
-import torch
-import torch.nn as nn
-from torch.utils.data import DataLoader, TensorDataset
+from sklearn.linear_model import LogisticRegression, Ridge
+
+try:
+    import torch
+    import torch.nn as nn
+    from torch.utils.data import DataLoader, TensorDataset
+
+    TORCH_AVAILABLE = True
+except ImportError:  # pragma: no cover - slim serverless fallback
+    torch = None  # type: ignore
+    nn = None  # type: ignore
+    DataLoader = None  # type: ignore
+    TensorDataset = None  # type: ignore
+    TORCH_AVAILABLE = False
 
 from app.indicators.features import FEATURE_COLUMNS
 
 
-class _TemporalTransformerNet(nn.Module):
-    def __init__(
-        self,
-        input_dim: int,
-        d_model: int = 48,
-        nhead: int = 4,
-        num_layers: int = 2,
-        seq_len: int = 20,
-        dropout: float = 0.15,
-    ) -> None:
-        super().__init__()
-        self.proj = nn.Linear(input_dim, d_model)
-        self.pos_emb = nn.Parameter(torch.randn(1, seq_len, d_model) * 0.02)
-        enc_layer = nn.TransformerEncoderLayer(
-            d_model=d_model,
-            nhead=nhead,
-            dim_feedforward=96,
-            dropout=dropout,
-            activation="gelu",
-            batch_first=True,
-        )
-        self.encoder = nn.TransformerEncoder(enc_layer, num_layers=num_layers)
-        self.norm = nn.LayerNorm(d_model)
-        self.dir_head = nn.Linear(d_model, 1)
-        self.ret_head = nn.Linear(d_model, 1)
-        self.regime_head = nn.Linear(d_model, 3)  # 0: Bear/High-Vol, 1: Sideways, 2: Bull/Trend
+if TORCH_AVAILABLE:
+    class _TemporalTransformerNet(nn.Module):
+        def __init__(
+            self,
+            input_dim: int,
+            d_model: int = 48,
+            nhead: int = 4,
+            num_layers: int = 2,
+            seq_len: int = 20,
+            dropout: float = 0.15,
+        ) -> None:
+            super().__init__()
+            self.proj = nn.Linear(input_dim, d_model)
+            self.pos_emb = nn.Parameter(torch.randn(1, seq_len, d_model) * 0.02)
+            enc_layer = nn.TransformerEncoderLayer(
+                d_model=d_model,
+                nhead=nhead,
+                dim_feedforward=96,
+                dropout=dropout,
+                activation="gelu",
+                batch_first=True,
+            )
+            self.encoder = nn.TransformerEncoder(enc_layer, num_layers=num_layers)
+            self.norm = nn.LayerNorm(d_model)
+            self.dir_head = nn.Linear(d_model, 1)
+            self.ret_head = nn.Linear(d_model, 1)
+            self.regime_head = nn.Linear(d_model, 3)  # 0: Bear/High-Vol, 1: Sideways, 2: Bull/Trend
 
-    def forward(self, x: torch.Tensor) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
-        seq_len = x.size(1)
-        h = self.proj(x) + self.pos_emb[:, :seq_len, :]
-        # Causal attention mask so position t only attends to <= t
-        mask = torch.triu(torch.ones(seq_len, seq_len, device=x.device), diagonal=1).bool()
-        h = self.encoder(h, mask=mask)
-        last = self.norm(h[:, -1, :])
-        return (
-            self.dir_head(last).squeeze(-1),
-            self.ret_head(last).squeeze(-1),
-            self.regime_head(last),
-        )
+        def forward(self, x: "torch.Tensor") -> Tuple["torch.Tensor", "torch.Tensor", "torch.Tensor"]:
+            seq_len = x.size(1)
+            h = self.proj(x) + self.pos_emb[:, :seq_len, :]
+            # Causal attention mask so position t only attends to <= t
+            mask = torch.triu(torch.ones(seq_len, seq_len, device=x.device), diagonal=1).bool()
+            h = self.encoder(h, mask=mask)
+            last = self.norm(h[:, -1, :])
+            return (
+                self.dir_head(last).squeeze(-1),
+                self.ret_head(last).squeeze(-1),
+                self.regime_head(last),
+            )
+else:  # pragma: no cover
+    _TemporalTransformerNet = None  # type: ignore
 
 
 class TransformerPredictor:
@@ -97,12 +112,21 @@ class TransformerPredictor:
         )
 
     def fit(self, X_train: pd.DataFrame, y_dir_train: pd.Series, y_ret_train: pd.Series) -> None:
-        torch.manual_seed(self.seed)
         raw = X_train[self.feature_cols].values.astype(np.float32)
         self.mean_ = raw.mean(axis=0)
         self.std_ = np.where(raw.std(axis=0) < 1e-6, 1.0, raw.std(axis=0))
         normed = np.clip((raw - self.mean_) / self.std_, -5.0, 5.0)
 
+        if not TORCH_AVAILABLE:  # pragma: no cover - slim serverless fallback
+            clf = LogisticRegression(max_iter=300, C=0.5, random_state=self.seed)
+            reg = Ridge(alpha=5.0)
+            clf.fit(normed, y_dir_train.values.astype(int))
+            reg.fit(normed, y_ret_train.values.astype(float))
+            self.net = {"clf": clf, "reg": reg}  # type: ignore[assignment]
+            self.is_fitted = True
+            return
+
+        torch.manual_seed(self.seed)
         seqs, dirs, rets, regimes = self._build_seqs(normed, y_dir_train.values, y_ret_train.values)
         ds = TensorDataset(
             torch.from_numpy(seqs),
@@ -135,6 +159,16 @@ class TransformerPredictor:
 
         raw = X[self.feature_cols].values.astype(np.float32)
         normed = np.clip((raw - self.mean_) / self.std_, -5.0, 5.0)
+
+        if not TORCH_AVAILABLE or isinstance(self.net, dict):  # pragma: no cover
+            probs = self.net["clf"].predict_proba(normed)[:, 1]  # type: ignore[index]
+            rets_np = self.net["reg"].predict(normed)  # type: ignore[index]
+            regimes = [
+                "BULL_TREND" if r > 0.004 else ("BEAR_VOLATILE" if r < -0.004 else "SIDEWAYS_RANGE")
+                for r in rets_np
+            ]
+            return np.clip(probs, 0.01, 0.99), np.clip(rets_np, -0.25, 0.25), regimes
+
         if len(normed) < self.seq_len:
             pad = np.repeat(normed[:1], self.seq_len - len(normed), axis=0)
             normed = np.vstack([pad, normed])
@@ -160,6 +194,18 @@ class TransformerPredictor:
         return probs, rets
 
     def save(self, path: str) -> None:
+        if not TORCH_AVAILABLE or isinstance(self.net, dict):  # pragma: no cover
+            joblib.dump(
+                {
+                    "fallback": self.net,
+                    "mean": self.mean_,
+                    "std": self.std_,
+                    "feature_cols": self.feature_cols,
+                    "seq_len": self.seq_len,
+                },
+                path,
+            )
+            return
         torch.save(
             {
                 "state_dict": self.net.state_dict() if self.net else None,
@@ -173,6 +219,14 @@ class TransformerPredictor:
 
     @classmethod
     def load(cls, path: str) -> "TransformerPredictor":
+        if not TORCH_AVAILABLE:  # pragma: no cover
+            ckpt = joblib.load(path)
+            obj = cls(feature_cols=ckpt["feature_cols"], seq_len=ckpt["seq_len"])
+            obj.mean_ = ckpt["mean"]
+            obj.std_ = ckpt["std"]
+            obj.net = ckpt["fallback"]
+            obj.is_fitted = True
+            return obj
         ckpt = torch.load(path, map_location="cpu", weights_only=False)
         obj = cls(feature_cols=ckpt["feature_cols"], seq_len=ckpt["seq_len"])
         obj.mean_ = ckpt["mean"]
